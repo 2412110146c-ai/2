@@ -1,24 +1,262 @@
 {% extends "base.html" %}
 
+{% block title %}避難所検索結果 - 防災アプリ{% endblock %}
+
 {% block content %}
-<div class="page-container">
-<section class="content-card">
-<h2>検索結果</h2>
+<style>
+  .results-page { width: min(100% - 32px, 1080px); margin: 28px auto 56px; }
+  .results-header { margin-bottom: 18px; color: var(--blue); }
+  .results-header h1 { margin: 0; font-size: 30px; }
+  .results-panel { padding: 22px; border: 1px solid rgba(220, 229, 240, .85); border-radius: 10px; background: #fff; box-shadow: 0 7px 25px rgba(38, 75, 118, .08); }
+  .results-panel + .results-panel { margin-top: 22px; }
+  .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .panel-heading h2 { margin: 0; color: var(--blue); font-size: 22px; }
+  .sort-label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 700; }
+  .sort-select, .keyword-input { min-height: 42px; padding: 8px 11px; border: 1px solid #cdd9e7; border-radius: 7px; color: var(--ink); background: #fbfdff; font: inherit; }
+  .sort-select { min-width: 180px; }
+  .result-map { height: 360px; margin: 16px 0; border-radius: 7px; overflow: hidden; }
+  .results-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+  .result-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 130px; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); background: #f8fafc; }
+  .result-name { min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+  .result-distance, .result-congestion { color: var(--muted); font-size: 14px; text-align: right; }
+  .empty-results { margin: 16px 0; color: var(--muted); }
+  .search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-bottom: 12px; }
+  .action-button { min-height: 42px; padding: 8px 18px; border: 0; border-radius: 7px; color: #fff; background: var(--blue); font: inherit; font-weight: 700; cursor: pointer; }
+  .secondary-button { color: var(--blue); background: #eaf2fc; }
+  .filter-row { display: flex; flex-wrap: wrap; gap: 12px 18px; margin: 12px 0; }
+  .filter-label { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; }
+  .filter-label input { width: 17px; height: 17px; accent-color: var(--blue); }
+  .location-status { min-height: 24px; margin: 8px 0; color: var(--muted); font-size: 14px; }
+  .location-status.is-error { color: #a62929; }
+  .back-link { display: inline-block; margin-top: 22px; color: var(--blue); font-weight: 700; }
+  @media (max-width: 700px) {
+    .results-page { width: min(100% - 20px, 1080px); margin-top: 20px; }
+    .results-panel { padding: 16px; }
+    .panel-heading { align-items: flex-start; flex-direction: column; }
+    .sort-label, .sort-select { width: 100%; }
+    .result-map { height: 300px; }
+    .result-row { grid-template-columns: 1fr; gap: 4px; }
+    .result-distance, .result-congestion { text-align: left; }
+    .search-form { grid-template-columns: 1fr; }
+  }
+</style>
 
-{% if results %}
-  <ul class="result-list">
-    {% for shelter in results %}
-    <li>{{ shelter.name }}</li>
-    {% endfor %}
-  </ul>
-{% else %}
-  <p>該当する避難所が見つかりませんでした</p>
-{% endif %}
+<div class="results-page">
+  <header class="results-header"><h1>避難所検索結果</h1></header>
 
-<p>
-  <a href="/shelter_search">検索画面に戻る</a> |
-  <a href="/">トップページへ戻る</a>
-</p>
-</section>
+  <section class="results-panel" aria-labelledby="previousResultsHeading">
+    <div class="panel-heading">
+      <h2 id="previousResultsHeading">前の検索結果</h2>
+      <label class="sort-label" for="sortSelect">並べ替え
+        <select class="sort-select" id="sortSelect">
+          <option value="none">指定なし</option>
+          <option value="distance">現在地から近い順</option>
+          <option value="congestion">混雑度昇順</option>
+        </select>
+      </label>
+    </div>
+    <div id="previousMap" class="result-map" aria-label="前の検索結果の地図"></div>
+    <ul id="previousResultsList" class="results-list"></ul>
+  </section>
+
+  <section class="results-panel" aria-labelledby="refineHeading">
+    <div class="panel-heading"><h2 id="refineHeading">再検索</h2></div>
+    <form id="refineForm" class="search-form">
+      <input class="keyword-input" id="keywordInput" type="search" placeholder="避難所名で検索" aria-label="避難所名で検索">
+      <button class="action-button" type="submit">再検索</button>
+    </form>
+    <div class="filter-row">
+      <label class="filter-label"><input type="checkbox" id="petsFilter">ペット同伴可</label>
+      <label class="filter-label"><input type="checkbox" id="nearbyFilter">半径2km以内</label>
+      <label class="filter-label"><input type="checkbox" id="crowdingFilter">混雑度50%以下</label>
+      <label class="filter-label"><input type="checkbox" id="openFilter">開設中</label>
+      <label class="filter-label"><input type="checkbox" id="closedFilter">閉鎖中</label>
+    </div>
+    <button class="action-button secondary-button" id="locationButton" type="button">現在地を取得</button>
+    <p class="location-status" id="locationStatus" role="status">現在地の取得にはHTTPSまたはlocalhostが必要です。</p>
+    <div id="refineMap" class="result-map" aria-label="再検索用の地図"></div>
+    <ul id="refineResultsList" class="results-list"></ul>
+  </section>
+
+  <a class="back-link" href="{{ url_for('shelter_search') }}">検索画面へ戻る</a>
 </div>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  // 緯度経度が未登録の既存データは、地図表示用の仮位置を使う。実データ追加時はこの分岐を削除する。
+  const PLACEHOLDER_CENTER = [40.8246, 140.7400];
+  const previousShelters = {{ results|tojson }};
+  const allShelters = {{ all_shelters|tojson }};
+  let currentLocation = null;
+  let previousMarkers;
+  let refineMarkers;
+  let currentMarker;
+  let radiusCircle;
+
+  const previousMap = L.map('previousMap').setView(PLACEHOLDER_CENTER, 13);
+  const refineMap = L.map('refineMap').setView(PLACEHOLDER_CENTER, 13);
+  [previousMap, refineMap].forEach(map => L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(map));
+  previousMarkers = L.layerGroup().addTo(previousMap);
+  refineMarkers = L.layerGroup().addTo(refineMap);
+
+  function numberValue(value, fallback) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+  }
+
+  function congestionPercent(shelter) {
+    const capacity = numberValue(shelter.capacity, 0);
+    const evacuees = numberValue(shelter.current_evacuees, 0);
+    if (capacity > 0) return evacuees * 100 / capacity;
+    return numberValue(shelter.crowding_percent, 0);
+  }
+
+  function congestionLabel(shelter) {
+    const percent = congestionPercent(shelter);
+    return percent > 70 ? '高' : percent > 40 ? '中' : '低';
+  }
+
+  function coordinatesFor(shelter, index) {
+    const latitude = Number(shelter.latitude);
+    const longitude = Number(shelter.longitude);
+    if (Number.isFinite(latitude) && Number.isFinite(longitude)) return [latitude, longitude];
+    const stableIndex = Number(shelter.id) || index;
+    return [PLACEHOLDER_CENTER[0] + (stableIndex % 4) * 0.003, PLACEHOLDER_CENTER[1] + (stableIndex % 3) * 0.004];
+  }
+
+  function haversineKm(first, second) {
+    const radians = value => value * Math.PI / 180;
+    const latitudeDelta = radians(second[0] - first[0]);
+    const longitudeDelta = radians(second[1] - first[1]);
+    const a = Math.sin(latitudeDelta / 2) ** 2 + Math.cos(radians(first[0])) * Math.cos(radians(second[0])) * Math.sin(longitudeDelta / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function distanceKm(shelter, index) {
+    if (currentLocation) return haversineKm(currentLocation, coordinatesFor(shelter, index));
+    const distance = Number(shelter.distance);
+    return Number.isFinite(distance) ? distance / 1000 : 1 + index * 0.1;
+  }
+
+  function distanceText(shelter, index) {
+    return `${Math.round(distanceKm(shelter, index) * 1000)}m`;
+  }
+
+  function sortedCopy(items) {
+    const copy = [...items];
+    const sortMode = document.getElementById('sortSelect').value;
+    if (sortMode === 'distance') copy.sort((a, b) => distanceKm(a, 0) - distanceKm(b, 0));
+    if (sortMode === 'congestion') copy.sort((a, b) => congestionPercent(a) - congestionPercent(b));
+    return copy;
+  }
+
+  function renderRows(listElement, items) {
+    listElement.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('li');
+      empty.className = 'empty-results';
+      empty.textContent = '該当する避難所が見つかりませんでした';
+      listElement.appendChild(empty);
+      return;
+    }
+    items.forEach((shelter, index) => {
+      const row = document.createElement('li');
+      row.className = 'result-row';
+      const name = document.createElement('span');
+      name.className = 'result-name';
+      name.textContent = shelter.name || '避難所';
+      const distance = document.createElement('span');
+      distance.className = 'result-distance';
+      distance.textContent = distanceText(shelter, index);
+      const congestion = document.createElement('span');
+      congestion.className = 'result-congestion';
+      congestion.textContent = `混雑度：${congestionLabel(shelter)}`;
+      row.append(name, distance, congestion);
+      listElement.appendChild(row);
+    });
+  }
+
+  function renderMarkers(map, layer, items, includePopup) {
+    layer.clearLayers();
+    items.forEach((shelter, index) => {
+      const marker = L.marker(coordinatesFor(shelter, index));
+      if (includePopup) {
+        const popup = document.createElement('div');
+        const name = document.createElement('strong');
+        name.textContent = shelter.name || '避難所';
+        const congestion = document.createElement('div');
+        congestion.textContent = `混雑度：${congestionLabel(shelter)}`;
+        popup.append(name, congestion);
+        marker.bindPopup(popup);
+      }
+      marker.addTo(layer);
+    });
+  }
+
+  function renderPrevious() {
+    const sorted = sortedCopy(previousShelters);
+    renderRows(document.getElementById('previousResultsList'), sorted);
+    renderMarkers(previousMap, previousMarkers, sorted, true);
+  }
+
+  function renderRefine() {
+    const keyword = document.getElementById('keywordInput').value.trim().toLowerCase();
+    const nearby = document.getElementById('nearbyFilter').checked;
+    const filtered = allShelters.filter(shelter => {
+      const name = String(shelter.name || '').toLowerCase();
+      if (keyword && !name.includes(keyword)) return false;
+      if (document.getElementById('petsFilter').checked && !(shelter.pets || shelter.petAllowed)) return false;
+      if (document.getElementById('crowdingFilter').checked && congestionPercent(shelter) > 50) return false;
+      if (document.getElementById('openFilter').checked && !['開設中', 'open', 'OPEN'].includes(shelter.status || (shelter.open ? 'open' : ''))) return false;
+      if (document.getElementById('closedFilter').checked && !['閉鎖中', 'closed', 'CLOSED'].includes(shelter.status || (shelter.closed ? 'closed' : ''))) return false;
+      if (nearby && currentLocation && distanceKm(shelter, 0) > 2) return false;
+      return true;
+    });
+    const sorted = sortedCopy(filtered);
+    renderRows(document.getElementById('refineResultsList'), sorted);
+    renderMarkers(refineMap, refineMarkers, sorted, true);
+  }
+
+  function updateLocationLayers() {
+    if (currentMarker) refineMap.removeLayer(currentMarker);
+    if (radiusCircle) refineMap.removeLayer(radiusCircle);
+    if (!currentLocation) return;
+    currentMarker = L.marker(currentLocation).bindPopup('現在地').addTo(refineMap);
+    radiusCircle = L.circle(currentLocation, { radius: 2000, color: '#2459a8', fillOpacity: .08 }).addTo(refineMap);
+    refineMap.setView(currentLocation, 14);
+  }
+
+  document.getElementById('refineForm').addEventListener('submit', event => { event.preventDefault(); renderRefine(); });
+  document.querySelectorAll('.filter-label input').forEach(input => input.addEventListener('change', () => {
+    if (input.id === 'nearbyFilter' && input.checked && !currentLocation) {
+      const status = document.getElementById('locationStatus');
+      status.textContent = '半径2km以内を適用するには、先に現在地を取得してください。';
+      status.className = 'location-status is-error';
+    }
+    renderRefine();
+  }));
+  document.getElementById('sortSelect').addEventListener('change', () => { renderPrevious(); renderRefine(); });
+  document.getElementById('locationButton').addEventListener('click', () => {
+    const status = document.getElementById('locationStatus');
+    if (!navigator.geolocation) { status.textContent = 'このブラウザでは現在地を取得できません。'; status.className = 'location-status is-error'; return; }
+    status.textContent = '現在地を取得中です...';
+    navigator.geolocation.getCurrentPosition(position => {
+      currentLocation = [position.coords.latitude, position.coords.longitude];
+      status.textContent = '現在地を取得しました。距離を更新しました。';
+      status.className = 'location-status';
+      updateLocationLayers();
+      renderPrevious();
+      renderRefine();
+    }, () => {
+      status.textContent = '現在地を取得できませんでした。位置情報の許可が必要です。';
+      status.className = 'location-status is-error';
+    });
+  });
+
+  renderPrevious();
+  renderRefine();
+</script>
 {% endblock %}

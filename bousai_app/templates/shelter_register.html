@@ -1,27 +1,149 @@
 {% extends "base.html" %}
 
+{% block title %}避難所登録 - 防災アプリ{% endblock %}
+
 {% block content %}
-<div class="page-container">
-<section class="content-card">
-<h2>避難所登録</h2>
-<p>新しい避難所情報を登録します。</p>
+<style>
+  .register-page { width: min(100% - 32px, 1080px); margin: 28px auto 56px; }
+  .register-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 28px; }
+  .register-header h1 { margin: 0; color: var(--blue); font-size: 28px; }
+  .register-header p { margin: 8px 0 20px; color: var(--muted); }
+  .register-actions { display: grid; gap: 8px; min-width: 110px; }
+  .register-actions a, .register-actions button { min-height: 42px; padding: 9px 14px; border: 0; border-radius: 7px; color: #fff; background: var(--blue); font: inherit; font-weight: 700; text-align: center; text-decoration: none; cursor: pointer; }
+  .register-actions button[name="action"]:last-child { background: #7a5360; }
+  .basic-info { display: grid; gap: 4px; max-width: 680px; }
+  .register-label { display: grid; gap: 6px; margin-bottom: 10px; color: var(--ink); font-weight: 700; }
+  .register-field { width: 100%; min-height: 43px; padding: 9px 12px; border: 1px solid #cdd9e7; border-radius: 7px; background: #fbfdff; color: var(--ink); font: inherit; }
+  .register-sections { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 22px; }
+  .register-section { min-width: 0; padding: 16px; border: 1px solid #aebdce; border-radius: 7px; background: #fff; }
+  .register-section h2 { margin: 0 0 14px; color: #c52222; font-size: 18px; }
+  .check-row { display: grid; gap: 11px; }
+  .check-label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; }
+  .check-label input { width: 17px; height: 17px; accent-color: var(--blue); }
+  .error-area { margin-top: 20px; padding: 12px 14px; border: 1px solid #e7a5a5; border-radius: 7px; color: #a62929; background: #fff0f0; }
+  .error-area ul { margin: 0; padding-left: 20px; }
+  .success-area { margin: 0 0 18px; color: #207738; }
+  .update-picker { max-width: 680px; margin-bottom: 18px; }
+  @media (max-width: 760px) { .register-header { flex-direction: column; } .register-actions { width: 100%; grid-template-columns: repeat(3, 1fr); } .register-sections { grid-template-columns: 1fr; } }
+  @media (max-width: 600px) { .register-page { width: min(100% - 20px, 1080px); margin-top: 20px; } .register-actions { grid-template-columns: 1fr; } }
+</style>
 
-<!-- 成功・エラーメッセージ表示 -->
-{% if success %}
-  <p class="message-success">{{ message }}</p>
-{% endif %}
+<div class="register-page">
+  <div class="register-header">
+    <div>
+      <h1>避難所登録</h1>
+      <p>避難所の基本情報と現在の状況を登録します。</p>
+      {% if success %}<p class="success-area">{{ message }}</p>{% endif %}
+    </div>
+    <div class="register-actions">
+      <button id="registerButton" type="submit" form="shelterForm" name="action" value="register">登録</button>
+      <button id="updateButton" type="submit" form="shelterForm" name="action" value="update" hidden>更新</button>
+    </div>
+  </div>
 
-{% if error %}
-  <p class="message-error">{{ message }}</p>
-{% endif %}
+  <form id="shelterForm" method="POST">
+    <div class="update-picker">
+      <label class="register-label" for="shelter_id">更新対象（更新時のみ）
+        <select class="register-field" id="shelter_id" name="shelter_id">
+          <option value="">新規登録</option>
+          {% for shelter in shelters or [] %}
+          <option value="{{ shelter.id }}" {% if selected_id == shelter.id %}selected{% endif %}>{{ shelter.name }}（ID: {{ shelter.id }}）</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
 
-<form method="POST">
-  <p>
-    <label class="form-label" for="name">避難所名（必須）</label>
-    <input class="form-field" type="text" id="name" name="name">
-  </p>
-  <p><button class="primary-button" type="submit">登録</button></p>
-</form>
-</section>
+    {% set data = form_data or {} %}
+    <div class="basic-info">
+      <label class="register-label" for="address">避難所住所
+        <input class="register-field" type="text" id="address" name="address" value="{{ data.get('address', '') }}">
+      </label>
+      <label class="register-label" for="name">避難所名（必須）
+        <input class="register-field" type="text" id="name" name="name" value="{{ data.get('name', '') }}" required>
+      </label>
+      <label class="register-label" for="area">エリア
+        <select class="register-field" id="area" name="area">
+          <option value="">選択してください</option>
+          {% for district in [
+            '青森市全域', '青森地区', '浪岡地区', '油川', '荒川', '石江', '浦町',
+            '大野', '沖館', '奥内', '合浦', '金沢', '久栗坂', '幸畑', '三内',
+            '篠田', '新城', '千刈', '千富町', '造道', '筒井', '堤町', '戸山',
+            '長島', '西滝', '浜館', '原別', '古川', '本町', '松原', '港町',
+            '妙見', '矢田前', '八重田', '安田', '横内', '柳川', '山手台', 'その他'
+          ] %}
+          <option value="{{ district }}" {% if data.get('area', data.get('district', '')) == district %}selected{% endif %}>{{ district }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+
+    <div class="register-sections">
+      <section class="register-section">
+        <h2>基本状況</h2>
+        <div class="check-row">
+          <label class="check-label"><input type="checkbox" name="status" value="開設中" {% if data.get('status') == '開設中' %}checked{% endif %}>開設中</label>
+          <label class="check-label"><input type="checkbox" name="status" value="閉鎖中" {% if data.get('status') == '閉鎖中' %}checked{% endif %}>閉鎖中</label>
+          <label class="check-label"><input type="checkbox" name="pets" value="1" {% if data.get('pets') %}checked{% endif %}>ペット同伴可</label>
+          <label class="check-label"><input type="checkbox" name="barrier_free" value="1" {% if data.get('barrier_free') %}checked{% endif %}>バリアフリー</label>
+        </div>
+      </section>
+      <section class="register-section">
+        <h2>混雑状況</h2>
+        <label class="register-label" for="capacity">定員人数
+          <input class="register-field" type="number" id="capacity" name="capacity" min="0" value="{{ data.get('capacity', 0) }}">
+        </label>
+        <label class="register-label" for="current_evacuees">現在の避難人数（おおよそ）
+          <input class="register-field" type="number" id="current_evacuees" name="current_evacuees" min="0" value="{{ data.get('current_evacuees', 0) }}">
+        </label>
+      </section>
+      <section class="register-section">
+        <h2>物資状況</h2>
+        {% for field, label in [('water', '水'), ('blankets', '毛布'), ('food', '食料')] %}
+        <label class="register-label" for="{{ field }}">{{ label }}
+          <select class="register-field" id="{{ field }}" name="{{ field }}">
+            {% for option in ['十分', '残量小', '供給停止', '状況不明'] %}
+            <option value="{{ option }}" {% if data.get(field, '状況不明') == option %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endfor %}
+      </section>
+    </div>
+  </form>
+
+  {% if errors %}
+  <div class="error-area" role="alert"><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+  {% endif %}
 </div>
+<script>
+  const shelters = {{ shelters|tojson }};
+  const shelterPicker = document.getElementById('shelter_id');
+  const registerButton = document.getElementById('registerButton');
+  const updateButton = document.getElementById('updateButton');
+
+  function updateActionButtons() {
+    const updating = Boolean(shelterPicker.value);
+    registerButton.hidden = updating;
+    updateButton.hidden = !updating;
+  }
+
+  shelterPicker.addEventListener('change', () => {
+    updateActionButtons();
+    const shelter = shelters.find(item => String(item.id) === shelterPicker.value);
+    if (!shelter) return;
+    document.getElementById('address').value = shelter.address || '';
+    document.getElementById('name').value = shelter.name || '';
+    document.getElementById('area').value = shelter.area || shelter.district || '';
+    document.querySelectorAll('input[name="status"]').forEach(input => { input.checked = input.value === (shelter.status || ''); });
+    document.querySelector('input[name="pets"]').checked = Boolean(shelter.pets);
+    document.querySelector('input[name="barrier_free"]').checked = Boolean(shelter.barrier_free);
+    document.getElementById('capacity').value = shelter.capacity ?? 0;
+    document.getElementById('current_evacuees').value = shelter.current_evacuees ?? 0;
+    ['water', 'blankets', 'food'].forEach(field => { document.getElementById(field).value = shelter[field] || '状況不明'; });
+  });
+  updateActionButtons();
+  document.querySelectorAll('input[name="status"]').forEach(input => input.addEventListener('change', event => {
+    if (event.target.checked) document.querySelectorAll('input[name="status"]').forEach(other => { if (other !== event.target) other.checked = false; });
+  }));
+</script>
 {% endblock %}

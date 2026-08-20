@@ -168,6 +168,59 @@ instructions = load_json(INSTRUCTIONS_FILE, [])
 reports = load_reports_from_database()
 disaster_reports = load_json(DISASTER_REPORTS_FILE, [])
 
+SUPPLY_STATUSES = ('十分', '残量小', '供給停止', '状況不明')
+
+
+def shelter_payload(form):
+    """登録・更新フォームの値を保存用の避難所データへ変換する"""
+    capacity = form.get('capacity', '').strip() or '0'
+    evacuees = form.get('current_evacuees', '').strip() or '0'
+    try:
+        crowding_percent = round(int(evacuees) / int(capacity) * 100) if int(capacity) > 0 else 0
+    except (TypeError, ValueError, ZeroDivisionError):
+        crowding_percent = 0
+    return {
+        'name': form.get('name', '').strip(),
+        'address': form.get('address', '').strip(),
+        'area': form.get('area', '').strip(),
+        'district': form.get('area', '').strip(),
+        'status': form.get('status', '').strip() or '開設中',
+        'pets': form.get('pets') == '1',
+        'barrier_free': form.get('barrier_free') == '1',
+        'capacity': capacity,
+        'current_evacuees': evacuees,
+        'crowding_percent': crowding_percent,
+        'water': form.get('water', '').strip() or '状況不明',
+        'blankets': form.get('blankets', '').strip() or '状況不明',
+        'food': form.get('food', '').strip() or '状況不明',
+    }
+
+
+def shelter_errors(payload):
+    """避難所登録・更新に必要な入力を検証する"""
+    errors = []
+    if not payload['name']:
+        errors.append('基本情報: 避難所名を入力してください。')
+    if payload['status'] not in ('開設中', '閉鎖中'):
+        errors.append('基本状況: 開設中または閉鎖中を1つ選択してください。')
+
+    numbers = {}
+    for field, label in (('capacity', '定員人数'), ('current_evacuees', '現在の避難人数')):
+        try:
+            value = int(payload[field])
+            if value < 0:
+                raise ValueError
+            numbers[field] = value
+        except (TypeError, ValueError):
+            errors.append(f'混雑状況: {label}は0以上の整数で入力してください。')
+    if 'capacity' in numbers and 'current_evacuees' in numbers and numbers['current_evacuees'] > numbers['capacity']:
+        errors.append('混雑状況: 現在の避難人数は定員人数以下にしてください。')
+
+    for field, label in (('water', '水'), ('blankets', '毛布'), ('food', '食料')):
+        if payload[field] not in SUPPLY_STATUSES:
+            errors.append(f'物資状況: {label}の状況を選択してください。')
+    return errors
+
 def save_instructions():
     """指示ボードのデータをファイルに保存する"""
     try:
@@ -606,36 +659,54 @@ def logout():
     session.clear()
     return redirect(url_for('index'))
 
-# 避難所登録ページ※user が避難所登録ページについて具体的に修正指示しない限り、このコードは正しいのでこのまま保持すること。
 @app.route('/shelter_register', methods=['GET', 'POST'])
 @login_required
 def shelter_register():
+    selected_shelter = None
     if request.method == 'POST':
-        name = request.form.get('name', '').strip()
-        if not name:
+        payload = shelter_payload(request.form)
+        errors = shelter_errors(payload)
+        action = request.form.get('action', 'register')
+        shelter_id = request.form.get('shelter_id', type=int)
+        selected_shelter = next((item for item in shelters if item.get('id') == shelter_id), None)
+        if action == 'update' and selected_shelter is None:
+            errors.append('基本情報: 更新対象の避難所を選択してください。')
+        if errors:
             return render_template(
                 'shelter_register.html',
-                error=True,
-                message='避難所名を入力してください。'
+                errors=errors,
+                form_data=payload,
+                shelters=shelters,
+                selected_id=shelter_id,
             )
 
-        next_id = max((shelter.get('id', 0) for shelter in shelters), default=0) + 1
-        shelters.append({'id': next_id, 'name': name})
+        if action == 'update':
+            payload['id'] = selected_shelter['id']
+            selected_shelter.update(payload)
+        else:
+            payload['id'] = max((shelter.get('id', 0) for shelter in shelters), default=0) + 1
+            shelters.append(payload)
         if not save_shelters():
+            if action == 'update':
+                return render_template('shelter_register.html', errors=['避難所の保存に失敗しました。'], form_data=payload, shelters=shelters, selected_id=shelter_id)
             shelters.pop()
             return render_template(
                 'shelter_register.html',
-                error=True,
-                message='避難所の登録に失敗しました。'
+                errors=['避難所の保存に失敗しました。'],
+                form_data=payload,
+                shelters=shelters,
             )
 
         return render_template(
             'shelter_register.html',
             success=True,
-            message='避難所を登録しました。'
+            message='避難所を更新しました。' if action == 'update' else '避難所を登録しました。',
+            form_data=payload,
+            shelters=shelters,
+            selected_id=payload['id'],
         )
 
-    return render_template('shelter_register.html')
+    return render_template('shelter_register.html', shelters=shelters)
 
 # 避難所検索ページ
 @app.route('/shelter_search')
@@ -833,7 +904,11 @@ def search_results():
         latitude=latitude,
         longitude=longitude,
     )
-    return render_template('search_results.html', results=results)
+    return render_template(
+        'search_results.html',
+        results=results,
+        all_shelters=shelters,
+    )
 
 # JSON API：/shelters?district=地区名
 @app.route('/shelters', methods=['GET'])
